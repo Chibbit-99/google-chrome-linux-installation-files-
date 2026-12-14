@@ -9,21 +9,23 @@ permissions:
 jobs:
   install:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           ref: main
+          lfs: true
 
-      - name: Install Google Chrome
+      - name: Install Git LFS and Google Chrome
         run: |
           sudo apt-get update
-          sudo apt-get install -y wget ca-certificates
+          sudo apt-get install -y wget ca-certificates git-lfs
+
+          git lfs install
 
           wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-
           sudo apt-get install -y ./google-chrome-stable_current_amd64.deb
 
           google-chrome --version
@@ -31,20 +33,56 @@ jobs:
       - name: Copy Chrome installation
         run: |
           mkdir -p chrome-binary
-
           sudo cp -a /opt/google/chrome/. chrome-binary/
-
           sudo chown -R "$USER":"$(id -gn)" chrome-binary
 
-          ls -lah chrome-binary
+          echo "Chrome installation size:"
+          du -sh chrome-binary
 
-      - name: Commit Chrome installation
+          echo "Largest files:"
+          find chrome-binary -type f -printf '%s %p\n' | sort -nr | head -20
+
+      - name: Configure Git LFS
+        run: |
+          # GitHub Free allows LFS files up to 2 GiB each.
+          if find chrome-binary -type f -size +2G -print -quit | grep -q .; then
+            echo "::error::A Chrome file exceeds GitHub Free's 2 GiB Git LFS per-file limit."
+            exit 1
+          fi
+
+          git lfs track "chrome-binary/**"
+          git config lfs.concurrenttransfers 4
+
+      - name: Commit and push Chrome installation
+        env:
+          GIT_TERMINAL_PROMPT: 0
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add chrome-binary/
+          git add .gitattributes chrome-binary/
 
-          git commit -m "Add installed Google Chrome binaries" || exit 0
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
 
-          git push origin HEAD:main
+          git lfs ls-files
+          git commit -m "Add installed Google Chrome binaries"
+
+          # LFS uploads are separate from the Git push. Retry safely if the
+          # connection times out after some objects have already uploaded.
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "Chrome installation pushed successfully."
+              exit 0
+            fi
+
+            if [ "$attempt" -lt 3 ]; then
+              echo "Push attempt $attempt failed; retrying in 20 seconds..."
+              sleep 20
+            fi
+          done
+
+          echo "::error::Push failed after 3 attempts."
+          exit 1
