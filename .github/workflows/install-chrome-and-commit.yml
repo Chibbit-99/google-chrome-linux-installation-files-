@@ -1,0 +1,50 @@
+name: Install Chrome and Commit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Install Google Chrome
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget ca-certificates
+
+          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+
+          sudo apt-get install -y ./google-chrome-stable_current_amd64.deb
+
+          google-chrome --version
+
+      - name: Copy Chrome installation
+        run: |
+          mkdir -p chrome-binary
+
+          sudo cp -a /opt/google/chrome/. chrome-binary/
+
+          sudo chown -R "$USER":"$(id -gn)" chrome-binary
+
+          ls -lah chrome-binary
+
+      - name: Commit Chrome installation
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add chrome-binary/
+
+          git commit -m "Add installed Google Chrome binaries" || exit 0
+
+          git push origin HEAD:main
